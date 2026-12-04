@@ -1,0 +1,39 @@
+diff --git a/ui/package.json b/ui/package.json
+index 8a621b7648..f6d51493d7 100644
+--- a/ui/package.json
++++ b/ui/package.json
+@@ -25,7 +25,7 @@
+     "test:watch": "vitest",
+     "test:coverage": "vitest run --coverage",
+     "relay": "relay-compiler",
+-    "prepare": "cd .. && { [ -e .git ] && husky ui/.husky || true; }",
++    "prepare": "node .husky/install.mjs",
+     "postinstall": "patch-package",
+     "clean": "rm -rf .next,out",
+     "audit:mui": "node scripts/audit-mui.js",
+diff --git a/ui/.husky/install.mjs b/ui/.husky/install.mjs
+new file mode 100644
+index 0000000000..d95bc5ac95
+--- /dev/null
++++ b/ui/.husky/install.mjs
+@@ -0,0 +1,20 @@
++import { existsSync } from 'node:fs';
++import { fileURLToPath } from 'node:url';
++
++const checkoutRoot = new URL('../../', import.meta.url);
++
++// A linked worktree has a .git file instead of a directory.
++if (process.env.HUSKY === '0' || !existsSync(new URL('.git', checkoutRoot))) {
++  process.exit(0);
++}
++
++try {
++  const { default: install } = await import('husky');
++  process.chdir(fileURLToPath(checkoutRoot));
++
++  const message = install('ui/.husky');
++  if (message) console.warn(message.trimEnd());
++} catch (error) {
++  // Hook installation is optional when dependencies or Git configuration are unavailable.
++  console.warn(`Husky hook setup skipped: ${error.message}`);
++}

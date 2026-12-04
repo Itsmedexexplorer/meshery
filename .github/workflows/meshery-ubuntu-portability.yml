@@ -1,0 +1,93 @@
+name: Meshery Ubuntu portability validation
+on:
+  push:
+    branches:
+      - validation/windows-portability-24926-24927
+permissions:
+  contents: read
+concurrency:
+  group: meshery-portability-validation
+  cancel-in-progress: true
+jobs:
+  ubuntu:
+    name: Native Ubuntu validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out the validation bundle
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check out the exact Meshery baseline
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: meshery/meshery
+          ref: bdafbe04f16dcc53c9ff4f3b8d8bfaafb9403087
+          path: meshery
+          persist-credentials: false
+          sparse-checkout: ui
+
+      - name: Set up the repository's Node version
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: meshery/ui/.nvmrc
+          package-manager-cache: false
+
+      - name: Record runner environment and install locked dependencies
+        shell: bash
+        working-directory: meshery/ui
+        run: |
+          logs="$RUNNER_TEMP/meshery-validation"
+          mkdir -p "$logs"
+          {
+            cat /etc/os-release
+            uname -srm
+            git rev-parse HEAD
+            git --version
+            node --version
+            npm --version
+            npm config get script-shell
+          } | tee "$logs/environment.txt"
+          test "$(uname -s)" = Linux
+          test "$(git rev-parse HEAD)" = bdafbe04f16dcc53c9ff4f3b8d8bfaafb9403087
+          npm ci --no-audit --no-fund 2>&1 | tee "$logs/npm-ci.txt"
+
+      - name: Check Playwright discovery and quoted argument forwarding
+        shell: bash
+        run: |
+          logs="$RUNNER_TEMP/meshery-validation"
+          checkout="$GITHUB_WORKSPACE/meshery"
+          bundle="$GITHUB_WORKSPACE"
+          test -z "$(git -C "$checkout" status --porcelain)"
+          node "$bundle/playwright-portability.mjs" "$checkout/ui" "$logs" before posix
+          git -C "$checkout" apply --check "$bundle/24926-playwright.diff"
+          git -C "$checkout" apply "$bundle/24926-playwright.diff"
+          node "$bundle/playwright-portability.mjs" "$checkout/ui" "$logs" after posix
+          diff -u "$logs/playwright/before-posix-discovery.json" "$logs/playwright/after-posix-discovery.json" | tee "$logs/playwright/discovery-comparison.txt"
+          git -C "$checkout" apply --reverse "$bundle/24926-playwright.diff"
+          test -z "$(git -C "$checkout" status --porcelain)"
+
+      - name: Check Husky in disposable Git and archive fixtures
+        shell: bash
+        run: |
+          logs="$RUNNER_TEMP/meshery-validation"
+          checkout="$GITHUB_WORKSPACE/meshery"
+          bundle="$GITHUB_WORKSPACE"
+          export MESHERY_HUSKY_SCRATCH
+          MESHERY_HUSKY_SCRATCH=$(mktemp -d)
+          node "$bundle/husky-fixtures.mjs" "$checkout/ui" "$checkout/ui/node_modules" "$checkout" "$logs" before posix
+          git -C "$checkout" apply --check "$bundle/24927-husky.diff"
+          git -C "$checkout" apply "$bundle/24927-husky.diff"
+          node --check "$checkout/ui/.husky/install.mjs"
+          node "$bundle/husky-fixtures.mjs" "$checkout/ui" "$checkout/ui/node_modules" "$checkout" "$logs" after posix
+
+      - name: Preserve exact validation transcripts in the job log
+        if: always()
+        shell: bash
+        run: |
+          logs="$RUNNER_TEMP/meshery-validation"
+          mkdir -p "$logs"
+          echo MESHERY_VALIDATION_LOGS_BEGIN
+          tar -czf - -C "$logs" . | base64 -w 72
+          echo MESHERY_VALIDATION_LOGS_END
